@@ -3,153 +3,105 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Travel Planner</title>
+<title>Wanderly · Travel Planner</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,500;6..96,700;6..96,900&family=Caveat:wght@500;700&family=Lora:ital,wght@0,400;0,500;0,600;1,400&family=Special+Elite&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:wght@500;700;800&family=Caveat:wght@500;700&family=Lora:wght@400;500;600&family=Special+Elite&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
 
-<!-- icon sprite: simple hand-drawn style line icons -->
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <defs>
-    <symbol id="i-plane" viewBox="0 0 100 100"><path fill="currentColor" d="M50 4c3 0 5 5 5 13v21l40 22v8L55 56v24l13 10v5l-18-4-18 4v-5l13-10V56L5 68v-8l40-22V17c0-8 2-13 5-13z"/></symbol>
-    <symbol id="i-train" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 11h14M9 20l-2 2M15 20l2 2M8.5 14.2h.01M15.5 14.2h.01M9 7h6"/></g></symbol>
-    <symbol id="i-bus" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="15" rx="2.5"/><path d="M4 11h16M7 21v-3M17 21v-3M8 14.5h.01M16 14.5h.01"/></g></symbol>
-    <symbol id="i-car" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15l1.5-5.2A2 2 0 0 1 6.4 8.4h11.2a2 2 0 0 1 1.9 1.4L21 15v3H3z"/><path d="M3 15h18M7 18v2M17 18v2M7.5 12h.01M16.5 12h.01"/></g></symbol>
-    <symbol id="i-pin" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.2-7-11.2A7 7 0 0 1 19 9.8C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.8" r="2.4"/></g></symbol>
-    <symbol id="i-fork" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3v7a2 2 0 0 0 2 2v9M5 3v6M9 3v6M17 21V3c-2.2 1.3-3.5 4-3.5 7.5 0 1.4 1.5 2.5 3.5 2.5"/></g></symbol>
-    <symbol id="i-cal" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></g></symbol>
-    <symbol id="i-map" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4L3.5 6v14L9 18l6 2 5.5-2V4L15 6z"/><path d="M9 4v14M15 6v14"/></g></symbol>
-    <symbol id="i-bulb" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.4 1.1 2.2h5c0-.8.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/></g></symbol>
-    <symbol id="i-bag" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="8" width="17" height="12" rx="2"/><path d="M9 8V6a3 3 0 0 1 6 0v2M3.5 13h17"/></g></symbol>
-    <symbol id="i-pencil" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l1-4L16.5 4.5a2 2 0 0 1 3 3L8 19z"/><path d="M14.5 6.5l3 3"/></g></symbol>
-    <symbol id="i-save" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3.5h11l3.5 3.5v13.5H5z"/><path d="M8 3.5v5h7v-5M8 20.5v-6h8v6"/></g></symbol>
-    <symbol id="i-doc" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></g></symbol>
-    <symbol id="i-target" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></g></symbol>
-    <symbol id="i-dice" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 8.5h.01M15.5 8.5h.01M12 12h.01M8.5 15.5h.01M15.5 15.5h.01"/></g></symbol>
-    <symbol id="i-link" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M9 7h8v8"/></g></symbol>
-    <symbol id="i-any" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.4 3.8 5.2 3.8 8.5s-1.2 6.1-3.8 8.5c-2.6-2.4-3.8-5.2-3.8-8.5S9.4 5.9 12 3.5z"/></g></symbol>
-  </defs>
-</svg>
+<!-- faint world-map pieces in the background -->
+<div class="bg-decor" aria-hidden="true">
+  <img class="ne" src="{{ url_for('static', filename='img/map-ne.png') }}" alt="">
+  <img class="e" src="{{ url_for('static', filename='img/map-e.png') }}" alt="">
+  <img class="w" src="{{ url_for('static', filename='img/map-w.png') }}" alt="">
+</div>
 
-<nav class="nav">
-  <div class="logo">Travel&nbsp;Planner</div>
-  <button class="nav-btn" onclick="toggleDrawer(true)"><svg class="ic"><use href="#i-bag"/></svg> My Trips</button>
-</nav>
+<nav class="nav"><button class="stamp-btn" onclick="toggleDrawer(true)">🧳 My Trips</button></nav>
 
 <header class="hero">
-  <!-- paper scraps, flight paths: all decoration -->
-  <img class="scrap scrap-tl" src="{{ url_for('static', filename='img/torn-tl.svg') }}" alt="">
-  <img class="scrap scrap-br" src="{{ url_for('static', filename='img/torn-br.svg') }}" alt="">
-  <img class="wave w1" src="{{ url_for('static', filename='img/squiggle.svg') }}" alt="">
-  <img class="wave w2" src="{{ url_for('static', filename='img/squiggle.svg') }}" alt="">
-  <img class="wave w3" src="{{ url_for('static', filename='img/squiggle.svg') }}" alt="">
+  <img class="paper-tl" src="{{ url_for('static', filename='img/paper-tl.png') }}" alt="">
 
-  <svg class="route r1" viewBox="0 0 300 120" fill="none" aria-hidden="true">
-    <path d="M62 14C112 54 160 72 214 62C250 55 256 24 232 22C208 20 206 52 240 74C268 92 292 94 300 92" stroke="#6b4f3f" stroke-width="1.8" stroke-dasharray="5 6" stroke-linecap="round"/>
-    <g transform="translate(36 26) rotate(-38)"><use href="#i-plane" width="46" height="46" x="-23" y="-23" fill="#A07E69" color="#A07E69"/></g>
-  </svg>
-  <svg class="route r2" viewBox="0 0 240 150" fill="none" aria-hidden="true">
-    <path d="M8 138C50 140 90 112 120 88C142 70 104 52 92 72C80 94 130 70 170 40C186 28 200 18 212 12" stroke="#6b4f3f" stroke-width="1.8" stroke-dasharray="5 6" stroke-linecap="round"/>
-    <g transform="translate(222 14) rotate(18)"><use href="#i-plane" width="52" height="52" x="-26" y="-26" color="#A07E69"/></g>
-  </svg>
-  <svg class="route r3" viewBox="0 0 140 220" fill="none" aria-hidden="true">
-    <path d="M0 6C46 -6 58 24 40 50C26 70 6 72 8 100C10 130 70 120 112 138C128 146 134 160 140 170" stroke="#6b4f3f" stroke-width="1.8" stroke-dasharray="5 6" stroke-linecap="round"/>
+  <!-- dashed flight paths with little planes -->
+  <svg class="route" viewBox="0 0 1200 560" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <path id="p1" d="M330 150 C 420 150 470 90 440 60 C 410 35 375 85 420 105 C 470 125 540 40 700 30" fill="none" stroke="#6b5444" stroke-width="1.8" stroke-dasharray="5 6"/>
+    <path id="p2" d="M900 520 C 810 520 760 470 790 440 C 825 410 860 470 810 480 C 740 495 700 420 560 410" fill="none" stroke="#6b5444" stroke-width="1.8" stroke-dasharray="5 6" opacity="0"/>
+    <path id="p3" d="M20 470 C 120 470 170 400 135 372 C 100 350 70 405 118 425 C 175 448 240 340 330 300" fill="none" stroke="#6b5444" stroke-width="1.8" stroke-dasharray="5 6"/>
+    <path id="p4" d="M1180 250 C 1100 250 1060 190 1090 165 C 1120 145 1150 190 1110 205 C 1050 225 1000 150 930 120" fill="none" stroke="#6b5444" stroke-width="1.8" stroke-dasharray="5 6"/>
+    <g><path fill="#a4816b" transform="rotate(90) scale(2.3) translate(-12 -12)" d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/>
+      <animateMotion dur="16s" repeatCount="indefinite" rotate="auto"><mpath href="#p1"/></animateMotion></g>
+    <g><path fill="#a4816b" transform="rotate(90) scale(2.3) translate(-12 -12)" d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/>
+      <animateMotion dur="18s" repeatCount="indefinite" rotate="auto"><mpath href="#p3"/></animateMotion></g>
+    <g><path fill="#a4816b" transform="rotate(90) scale(2.3) translate(-12 -12)" d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/>
+      <animateMotion dur="20s" repeatCount="indefinite" rotate="auto"><mpath href="#p4"/></animateMotion></g>
   </svg>
 
-  <div class="hero-inner">
-    <div class="title-box">
-      <h1>Travel<br>Planner</h1>
-    </div>
-    <p class="sub">Tell us where you're from, where you want to go, and who's coming along.<br>We'll sketch out the route, the places, the food, and every single day.</p>
-  </div>
+  <svg class="waves w1" viewBox="0 0 72 18" aria-hidden="true"><path d="M0 5 q6 -6 12 0 t12 0 t12 0 t12 0 t12 0 t12 0"/><path d="M0 14 q6 -6 12 0 t12 0 t12 0 t12 0 t12 0 t12 0"/></svg>
+  <svg class="waves w2" viewBox="0 0 72 18" aria-hidden="true"><path d="M0 5 q6 -6 12 0 t12 0 t12 0 t12 0 t12 0 t12 0"/><path d="M0 14 q6 -6 12 0 t12 0 t12 0 t12 0 t12 0 t12 0"/></svg>
+
+  <div class="title-box"><h1>Wanderly</h1></div>
+  <p class="tagline hand">where are we off to this time?</p>
 </header>
 
-<section class="planner">
-  <div class="paper form-paper">
-    <span class="tape t-l"></span><span class="tape t-r"></span>
+<section class="journal">
+  <div class="ticket">
+    <span class="tape"></span>
 
-    <div class="form-grid">
-      <!-- 1 -->
-      <div class="field-block">
-        <label class="lbl"><i>01</i> Where are you travelling from?</label>
-        <div class="input-line">
-          <svg class="ic"><use href="#i-pin"/></svg>
-          <input id="origin" placeholder="Your city, e.g. Pune, India" autocomplete="off">
+    <div class="grid-2">
+      <div class="field">
+        <label>Starting from <small>(your city)</small></label>
+        <div class="inline">
+          <input class="line-input" id="origin" placeholder="e.g. Surat, Gujarat" autocomplete="off">
+          <button type="button" class="mini" onclick="useMyLocation()">📍 use my location</button>
         </div>
-        <button type="button" class="link-btn" id="locBtn" onclick="useMyLocation()"><svg class="ic"><use href="#i-target"/></svg> Use my current location</button>
-        <p class="hand-note" id="locNote"></p>
+        <small class="hint" id="locNote"></small>
       </div>
+      <div class="field">
+        <label>Going to</label>
+        <input class="line-input" id="destination" placeholder="Goa, Paris, Bali…" autocomplete="off">
+      </div>
+    </div>
+    <div class="chips" id="popular"></div>
 
-      <!-- 2 -->
-      <div class="field-block">
-        <label class="lbl"><i>02</i> Where to?</label>
-        <div class="input-line">
-          <svg class="ic"><use href="#i-plane"/></svg>
-          <input id="destination" placeholder="Try Goa, Paris, Bali…" autocomplete="off">
-        </div>
-        <div class="chips" id="popular"></div>
+    <div class="field">
+      <label>Who's coming?</label>
+      <div class="crew">
+        <div class="crew-box"><span class="type">Adults</span>
+          <div class="stepper"><button type="button" onclick="step('adults',-1)">−</button><b id="adultsVal">2</b><button type="button" onclick="step('adults',1)">+</button></div></div>
+        <div class="crew-box"><span class="type">Children <small>2–12</small></span>
+          <div class="stepper"><button type="button" onclick="step('children',-1)">−</button><b id="childrenVal">0</b><button type="button" onclick="step('children',1)">+</button></div></div>
+        <div class="crew-box"><span class="type">Infants <small>under 2</small></span>
+          <div class="stepper"><button type="button" onclick="step('infants',-1)">−</button><b id="infantsVal">0</b><button type="button" onclick="step('infants',1)">+</button></div></div>
+        <div class="crew-box"><span class="type">Days</span>
+          <div class="stepper"><button type="button" onclick="step('days',-1)">−</button><b id="daysVal">3</b><button type="button" onclick="step('days',1)">+</button></div></div>
       </div>
+      <div id="agesRow" class="ages"><input class="line-input" id="childAges" placeholder="Children's ages, e.g. 4, 9 (optional)"></div>
+    </div>
 
-      <!-- 3 -->
-      <div class="field-block wide">
-        <label class="lbl"><i>03</i> Who's coming along?</label>
-        <div class="people">
-          <div class="person">
-            <div><b>Adults</b><small>13 and up</small></div>
-            <div class="stepper"><button type="button" onclick="step('adults',-1)" aria-label="Fewer adults">−</button><span id="adultsVal">2</span><button type="button" onclick="step('adults',1)" aria-label="More adults">+</button></div>
-          </div>
-          <div class="person">
-            <div><b>Children</b><small>2 to 12</small></div>
-            <div class="stepper"><button type="button" onclick="step('children',-1)" aria-label="Fewer children">−</button><span id="childrenVal">0</span><button type="button" onclick="step('children',1)" aria-label="More children">+</button></div>
-          </div>
-          <div class="person">
-            <div><b>Infants</b><small>under 2</small></div>
-            <div class="stepper"><button type="button" onclick="step('infants',-1)" aria-label="Fewer infants">−</button><span id="infantsVal">0</span><button type="button" onclick="step('infants',1)" aria-label="More infants">+</button></div>
-          </div>
-        </div>
-        <p class="hand-note" id="groupNote"></p>
+    <div class="field">
+      <label>Total budget for everyone <small>(travel included)</small>: <b id="budgetShow"></b></label>
+      <input type="range" id="budgetRange" min="2000" max="500000" step="1000" value="40000">
+      <div class="inline">
+        <input class="line-input" type="number" id="budget" min="1" value="40000">
+        <select class="line-input cur" id="currency"><option>INR</option><option>USD</option><option>EUR</option><option>GBP</option><option>AED</option></select>
       </div>
+    </div>
 
-      <!-- 4 -->
-      <div class="field-block">
-        <label class="lbl"><i>04</i> When, and for how long?</label>
-        <div class="when">
-          <div class="input-line"><svg class="ic"><use href="#i-cal"/></svg><input type="date" id="startDate"></div>
-          <div class="stepper days"><button type="button" onclick="step('days',-1)" aria-label="Fewer days">−</button><span><b id="daysVal">3</b> days</span><button type="button" onclick="step('days',1)" aria-label="More days">+</button></div>
-        </div>
-        <p class="hand-note">Date is optional. It just helps with seasons and flight searches.</p>
-      </div>
+    <div class="field">
+      <label>How would you like to get there? <small>(pick any, or leave blank to compare all)</small></label>
+      <div class="chips" id="modes"></div>
+    </div>
 
-      <!-- 5 -->
-      <div class="field-block">
-        <label class="lbl"><i>05</i> How would you like to get there?</label>
-        <div class="chips modes" id="modes"></div>
-      </div>
-
-      <!-- 6 -->
-      <div class="field-block wide">
-        <label class="lbl"><i>06</i> Budget <small>for everyone together</small>: <b id="budgetShow"></b></label>
-        <input type="range" id="budgetRange" min="500" max="500000" step="500" value="25000">
-        <div class="row">
-          <input class="field" type="number" id="budget" min="1" value="25000">
-          <select class="field" id="currency"><option>INR</option><option>USD</option><option>EUR</option><option>GBP</option><option>AED</option></select>
-        </div>
-      </div>
-
-      <!-- 7 -->
-      <div class="field-block wide">
-        <label class="lbl"><i>07</i> What's the vibe? <small>pick any</small></label>
-        <div class="chips" id="styles"></div>
-      </div>
+    <div class="field">
+      <label>Trip vibe</label>
+      <div class="chips" id="styles"></div>
     </div>
 
     <div class="actions">
-      <button class="btn primary" id="genBtn" onclick="generate()">Plan my trip</button>
-      <button class="btn light" onclick="surprise()"><svg class="ic"><use href="#i-dice"/></svg> Surprise me</button>
+      <button class="btn-main" id="genBtn" onclick="generate()">✈ Plan my trip</button>
+      <button class="btn-ghost" onclick="surprise()">🎲 Surprise me</button>
     </div>
     <p class="error" id="formError"></p>
   </div>
@@ -157,26 +109,19 @@
 
 <main class="container"><div id="result"></div></main>
 
-<footer class="foot">
-  <p class="hand">Safe travels, and don't forget to write home.</p>
-</footer>
+<footer class="foot"><img src="{{ url_for('static', filename='img/paper-bottom.png') }}" alt=""></footer>
 
 <div class="scrim" id="scrim" onclick="toggleDrawer(false)"></div>
 <aside class="drawer" id="drawer">
-  <div class="drawer-head"><h3>My Trips</h3><button class="x" onclick="toggleDrawer(false)" aria-label="Close">✕</button></div>
+  <div class="drawer-head"><h3>My Trips</h3><button class="x" onclick="toggleDrawer(false)">✕</button></div>
   <div id="saved"></div>
 </aside>
 
 <div class="loader" id="loader">
-  <svg class="loader-path" viewBox="0 0 320 120" fill="none" aria-hidden="true">
-    <path id="lp" d="M10 90C70 90 90 20 150 40C190 54 160 100 130 78C100 56 190 10 310 24" stroke="#6b4f3f" stroke-width="2" stroke-dasharray="5 7" stroke-linecap="round"/>
-    <g>
-      <animateMotion dur="3.4s" repeatCount="indefinite" rotate="auto"><mpath href="#lp"/></animateMotion>
-      <g transform="rotate(90)"><use href="#i-plane" width="36" height="36" x="-18" y="-18" color="#A07E69"/></g>
-    </g>
-  </svg>
-  <h3 id="loaderMsg">Planning…</h3>
-  <p>Usually takes 20 to 40 seconds</p>
+  <div class="loader-plane">✈</div>
+  <div class="loader-path"></div>
+  <h3 class="hand" id="loaderMsg">Planning…</h3>
+  <p class="type">this usually takes 20–40 seconds</p>
 </div>
 <div class="toast" id="toast"></div>
 

@@ -1,53 +1,46 @@
 import json
 import os
-import re
-import sqlite3
 import time
 import urllib.error
 import urllib.request
 from collections import defaultdict, deque
 
 from dotenv import load_dotenv
-import traceback
-
 from flask import Flask, abort, jsonify, render_template, request, send_from_directory
 from jinja2 import ChoiceLoader, FileSystemLoader
-from werkzeug.exceptions import HTTPException
 
 load_dotenv()
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-app = Flask(__name__, static_folder=None)
 
-# Works with the normal layout (templates/ and static/ folders) AND with a flat repo where
-# every file sits in one folder, which is what happens when files are drag-uploaded to GitHub.
+# Vercel serves everything in /public from its CDN, so the static files live in public/static.
+# The paths below are resolved from this file's own folder, and fall back to a flat layout
+# (all files in one folder, which is what drag-uploading to GitHub can produce), so the page
+# and its files are always found.
+app = Flask(__name__, static_folder=None)
 app.jinja_loader = ChoiceLoader([FileSystemLoader(os.path.join(BASE_DIR, "templates")), FileSystemLoader(BASE_DIR)])
 STATIC_EXT = {".js", ".css", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".ico", ".woff2"}
 
 
 @app.route("/static/<path:filename>")
 def static(filename):
-    folder = os.path.join(BASE_DIR, "static")
-    if os.path.isfile(os.path.join(folder, filename)):
-        return send_from_directory(folder, filename)
-    flat = os.path.basename(filename)  # flat repo: img/world.svg is stored as world.svg
+    for folder in (os.path.join(BASE_DIR, "public", "static"), os.path.join(BASE_DIR, "static")):
+        if os.path.isfile(os.path.join(folder, filename)):
+            return send_from_directory(folder, filename)
+    flat = os.path.basename(filename)  # flat layout: img/map-e.png is stored as map-e.png
     if os.path.splitext(flat)[1].lower() in STATIC_EXT and os.path.isfile(os.path.join(BASE_DIR, flat)):
         return send_from_directory(BASE_DIR, flat)
     abort(404)
+
 API_KEY = os.environ.get("GEMINI_API_KEY")  # free key from aistudio.google.com/apikey
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")
-
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-# Serverless hosts (Vercel) only allow writing to /tmp, so saved trips live there and can reset.
-_default_db = "/tmp/trips.db" if os.environ.get("VERCEL") else os.path.join(BASE_DIR, "trips.db")
-DB_PATH = os.environ.get("DB_PATH", _default_db)
 RATE_LIMIT = int(os.environ.get("RATE_LIMIT_PER_HOUR", "10"))
 _hits = defaultdict(deque)
 
 
 # ---------- Helpers ----------
 def rate_limited(key):
-    """Very simple in-memory limiter: protects your API credits on a public site."""
+    """Simple in-memory limiter (best effort: each serverless instance keeps its own count)."""
     now = time.time()
     q = _hits[key]
     while q and now - q[0] > 3600:
@@ -58,72 +51,39 @@ def rate_limited(key):
     return False
 
 
-def client_id():
-    # Each browser sends its own random ID, so visitors only see their own trips.
-    return (request.headers.get("X-Client-Id") or "anon")[:64]
-
-
-# ---------- Database (SQLite) ----------
-def get_db():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
-
-
-def init_db():
-    with get_db() as db:
-        db.execute(
-            """CREATE TABLE IF NOT EXISTS trips (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                destination TEXT NOT NULL,
-                budget TEXT NOT NULL,
-                days INTEGER NOT NULL,
-                data TEXT NOT NULL,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )"""
-        )
-        cols = [r["name"] for r in db.execute("PRAGMA table_info(trips)").fetchall()]
-        if "client_id" not in cols:  # upgrade from the first version
-            db.execute("ALTER TABLE trips ADD COLUMN client_id TEXT DEFAULT 'anon'")
-
-
-try:
-    init_db()
-except sqlite3.OperationalError:
-    # Read-only host (e.g. Vercel): keep the app alive and store trips in the temp folder
-    DB_PATH = "/tmp/trips.db"
-    init_db()
+def clamp_int(value, low, high, default):
+    try:
+        return max(low, min(high, int(value)))
+    except (TypeError, ValueError):
+        return default
 
 
 # ---------- AI generation ----------
-PROMPT = """You are an expert travel planner. Create a complete, realistic trip plan.
+PROMPT = """You are a warm, expert travel planner. Create a complete, realistic trip plan.
 
-Starting point (where the travellers live now): __ORIGIN__
+Travelling from: __ORIGIN__
 Destination: __DESTINATION__
-Travelling group: __GROUP__
-Total budget for the WHOLE group: __BUDGET__ __CURRENCY__
+Travellers: __TRAVELERS__
+Total budget for the WHOLE group: __BUDGET__ __CURRENCY__ (this must cover getting there and back, stay, food, activities and local transport)
 Number of days at the destination: __DAYS__
-Travel dates: __DATES__
-Preferred way to get there: __MODE__
+Ways of travelling to compare: __MODES__
 Travel style / interests: __INTERESTS__
 
 Respond with ONLY valid JSON (no markdown fences, no extra text) in exactly this shape:
 {
   "title": "catchy short trip title",
-  "summary": "2-3 sentence overview, written warmly like a friend would",
+  "summary": "2-3 warm sentences about the trip, mentioning who is travelling",
   "estimated_total": 0,
   "currency": "__CURRENCY__",
-  "budget_breakdown": {"stay": 0, "food": 0, "transport": 0, "activities": 0, "misc": 0},
-  "getting_there": {
-    "origin_lat": 0.0, "origin_lng": 0.0, "dest_lat": 0.0, "dest_lng": 0.0,
-    "distance_km": 0,
-    "recommended": "flight",
-    "options": [
-      {"mode": "flight", "route": "", "duration": "", "cost_per_adult": 0, "cost_per_child": 0, "notes": ""}
-    ]
-  },
+  "budget_note": "one friendly sentence: is the budget comfortable, tight or too low, and why",
+  "origin": {"name": "", "lat": 0.0, "lng": 0.0},
+  "destination_coords": {"lat": 0.0, "lng": 0.0},
+  "getting_there": [
+    {"mode": "Plane", "available": true, "recommended": false, "route": "e.g. City A -> City B, any change of transport", "duration": "e.g. 3h 30m", "cost_per_person": 0, "total_cost": 0, "tips": "short practical tip"}
+  ],
+  "budget_breakdown": {"travel": 0, "stay": 0, "food": 0, "activities": 0, "local_transport": 0, "misc": 0},
   "places": [
-    {"name": "", "description": "", "approx_cost": "", "lat": 0.0, "lng": 0.0}
+    {"name": "", "description": "", "approx_cost": "", "kid_friendly": true, "lat": 0.0, "lng": 0.0}
   ],
   "restaurants": [
     {"name": "", "cuisine": "", "price_range": "", "must_try": "", "lat": 0.0, "lng": 0.0}
@@ -137,22 +97,18 @@ Respond with ONLY valid JSON (no markdown fences, no extra text) in exactly this
       "dinner": ""
     }
   ],
-  "tips": ["tip 1", "tip 2"],
-  "family_tips": ["tip for travelling with this exact group"]
+  "tips": ["tip 1", "tip 2"]
 }
 
 Rules:
-- estimated_total and every budget_breakdown value are plain numbers (no symbols), and the total must not exceed the budget.
-- budget_breakdown values should add up to estimated_total, and must cover the whole group (adults and children; infants travel almost free).
-- "transport" in the breakdown must include the round trip from the starting point using the recommended mode, plus local transport.
+- estimated_total and all budget numbers are plain numbers (no symbols) in __CURRENCY__. budget_breakdown values must add up to estimated_total, and estimated_total must not exceed the budget.
+- If the origin is "not provided", return "getting_there": [] and "origin": null, and set budget_breakdown.travel to 0. Otherwise include one entry for each way of travelling to compare (set "available": false with a short reason in "tips" if it is not practical), exactly one entry with "recommended": true, realistic durations and prices for THIS origin and destination, and total_cost = the cost for ALL travellers, round trip.
+- Price fares realistically for the group: children usually pay reduced fares and infants under 2 are often free or very cheap. Mention this in tips where relevant.
+- If there are children or infants, keep the pace relaxed, include kid-friendly activities and mention child ticket prices. Set "kid_friendly" accurately for each place.
 - Include 6-10 places and 5-8 restaurants. Use real, well-known, currently existing places.
-- lat and lng must be accurate decimal coordinates for each real place or restaurant.
-- The itinerary must have exactly __DAYS__ days with 3-5 activities each, ordered by time.
-- Mention realistic costs in the local style of the destination.
-- Fit the plan to the group: if there are children or infants, favour kid-friendly places, avoid late nights and long walking days, and build in rest time. If it is adults only, ignore this.
-- "getting_there": if no starting point was given, set it to null. Otherwise give accurate coordinates for the starting point and the destination, the road/air distance in km, and list ONLY the realistic ways to travel between them, from these modes: "flight", "train", "bus", "road" (road = own car or a hired cab). Give 1 to 4 options. If the preferred way is not "Any", it must be the "recommended" mode whenever it is realistic; otherwise pick the best value.
-- For each option: "route" says exactly how to go (nearest airport or station on each side, direct or with a change, which highway); "duration" is door-to-door style, e.g. "2h 15m flight" or "9h by overnight train"; cost_per_adult and cost_per_child are plain round-trip numbers per person in __CURRENCY__ (children are ages 2-12; for "road" divide fuel, tolls and cab or car costs across the group, so adult and child values are equal); "notes" is one short practical tip.
-- "family_tips": 2-4 short tips specific to this group (kids, infants, seniors, or a couple's trip). Use an empty list if they add nothing."""
+- lat and lng must be accurate decimal coordinates for each real place, restaurant, the origin and the destination.
+- The itinerary must have exactly __DAYS__ days with 3-5 activities each, ordered by time. Costs are for the whole group.
+- Use the local style of the destination for names and costs."""
 
 
 def extract_json(text):
@@ -162,109 +118,82 @@ def extract_json(text):
     return json.loads(text[start : end + 1])
 
 
-FALLBACK_MODELS = [m.strip() for m in os.environ.get("GEMINI_FALLBACK_MODELS", "gemini-2.5-flash,gemini-2.5-flash-lite").split(",") if m.strip()]
-BUSY_CODES = {500, 502, 503, 504}
+class GeminiError(Exception):
+    def __init__(self, code, msg):
+        super().__init__(msg)
+        self.code, self.msg = code, msg
+
+
+# If the main model is busy (503), the app quietly tries these next. Override with GEMINI_FALLBACK_MODELS.
+FALLBACK_MODELS = [
+    m.strip()
+    for m in os.environ.get("GEMINI_FALLBACK_MODELS", "gemini-3.5-flash-lite,gemini-2.5-flash,gemini-2.5-flash-lite").split(",")
+    if m.strip()
+]
+
+
+def _gemini_once(model, prompt):
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"responseMimeType": "application/json"},
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "x-goog-api-key": API_KEY},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=90) as r:
+            data = json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raise GeminiError(e.code, e.read().decode("utf-8", errors="ignore"))
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise GeminiError(503, str(e))
+    cand = data["candidates"][0]
+    if cand.get("finishReason") == "MAX_TOKENS":
+        raise ValueError("The plan was too long. Try fewer days.")
+    return "".join(p.get("text", "") for p in cand["content"]["parts"])
 
 
 def call_gemini(prompt):
-    """Call the Gemini REST API. Retries when Google is busy (503) and falls back to other models."""
+    """Call Gemini with plain urllib. Retries once, then falls back to other models if Google is busy."""
     if not API_KEY:
-        raise RuntimeError("GEMINI_API_KEY is missing. Add it to your .env file and restart.")
-    payload = json.dumps(
-        {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json"},
-        }
-    ).encode("utf-8")
-
-    deadline = time.time() + 55  # stay inside Vercel's 60s function limit
-    models = [MODEL] + [m for m in FALLBACK_MODELS if m != MODEL]
-    busy = rate_hit = False
-
-    for model in models:
+        raise RuntimeError("GEMINI_API_KEY is missing. Add it to your environment variables and redeploy.")
+    started, last = time.time(), None
+    for model in [MODEL] + [m for m in FALLBACK_MODELS if m != MODEL]:
         for attempt in range(2):
-            remaining = deadline - time.time()
-            if remaining < 8:
+            if time.time() - started > 150:
                 break
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-            req = urllib.request.Request(
-                url,
-                data=payload,
-                headers={"Content-Type": "application/json", "x-goog-api-key": API_KEY},
-                method="POST",
-            )
             try:
-                with urllib.request.urlopen(req, timeout=min(remaining, 50)) as r:
-                    data = json.loads(r.read().decode("utf-8"))
-            except urllib.error.HTTPError as e:
-                body = e.read().decode("utf-8", errors="ignore")
-                if e.code in BUSY_CODES:
-                    busy = True
-                    time.sleep(1.5)  # brief pause, then retry / next model
+                return _gemini_once(model, prompt)
+            except GeminiError as e:
+                last = e
+                if e.code in (500, 502, 503, 504) and attempt == 0:
+                    time.sleep(2)  # one quick retry on the same model
                     continue
-                if e.code == 429:
-                    rate_hit = True
-                    break  # this model's free quota is used up: try the next model
-                if e.code == 404:
-                    break  # unknown model name: try the next one
-                raise RuntimeError(f"Gemini error {e.code}: {body[:300]}")
-            except (TimeoutError, urllib.error.URLError):
-                busy = True
-                break
-            cand = data["candidates"][0]
-            if cand.get("finishReason") == "MAX_TOKENS":
-                raise ValueError("The plan was too long. Try fewer days.")
-            return "".join(p.get("text", "") for p in cand["content"]["parts"])
-
-    if busy:
-        raise RuntimeError("Google's AI is very busy right now. Please press the button again in a minute.")
-    if rate_hit:
+                break  # 404 (unknown model), 429 (limit) or still busy: try the next model
+    if last and last.code == 429:
         raise RuntimeError("Free AI limit reached for now. Wait a minute (or until tomorrow) and try again.")
-    raise RuntimeError("Could not reach the AI service. Please try again.")
+    if last and last.code in (500, 502, 503, 504):
+        raise RuntimeError("Google's AI is very busy right now. Please try again in a minute.")
+    raise RuntimeError(f"Gemini error {last.code}: {last.msg[:200]}" if last else "The AI did not respond. Please try again.")
 
 
-@app.errorhandler(Exception)
-def on_error(e):
-    """Show the real problem in the app (and in the host's logs) instead of a blank 500 page."""
-    if isinstance(e, HTTPException):
-        return e
-    traceback.print_exc()
-    if request.path.startswith("/api/"):
-        return jsonify({"error": f"Server error: {type(e).__name__}: {str(e)[:200]}"}), 500
-    return f"Server error: {type(e).__name__}: {str(e)[:300]}", 500
-
-
-@app.route("/api/health")
-def health():
-    """Open /api/health in your browser to check the setup (never shows the key itself)."""
-    info = {"gemini_key_set": bool(API_KEY), "model": MODEL, "fallbacks": FALLBACK_MODELS, "db_path": DB_PATH}
-    try:
-        with get_db() as db:
-            db.execute("SELECT COUNT(*) FROM trips").fetchone()
-        info["db"] = "ok"
-    except Exception as e:
-        info["db"] = f"{type(e).__name__}: {e}"
-    return jsonify(info)
+def describe_travelers(adults, children, infants, child_ages):
+    parts = [f"{adults} adult{'s' if adults != 1 else ''}"]
+    if children:
+        ages = f" (ages: {child_ages})" if child_ages else ""
+        parts.append(f"{children} child{'ren' if children != 1 else ''}{ages}")
+    if infants:
+        parts.append(f"{infants} infant{'s' if infants != 1 else ''} under 2")
+    return ", ".join(parts)
 
 
 @app.route("/")
 def index():
     return render_template("index.html")
-
-
-def clean(text, limit):
-    """Collapse whitespace and cut length, so user text can't break the prompt layout."""
-    return re.sub(r"\s+", " ", str(text or "")).strip()[:limit]
-
-
-def to_int(value, default, lo, hi):
-    try:
-        return max(lo, min(hi, int(value)))
-    except (TypeError, ValueError):
-        return default
-
-
-MODES = {"any": "Any (pick the best value)", "flight": "Flight", "train": "Train", "road": "Road (own car, cab or bus)"}
 
 
 @app.route("/api/generate", methods=["POST"])
@@ -274,168 +203,56 @@ def generate():
         return jsonify({"error": f"Limit reached ({RATE_LIMIT} trips per hour). Please try again later."}), 429
 
     body = request.get_json(force=True)
-    destination = clean(body.get("destination"), 100)
-    origin = clean(body.get("origin"), 120)
-    currency = clean(body.get("currency") or "INR", 5)
-    interests = clean(body.get("interests"), 200) or "a balanced mix of sightseeing, food and culture"
-    mode = body.get("mode") if body.get("mode") in MODES else "any"
+    destination = (body.get("destination") or "").strip()[:100]
+    origin = (body.get("origin") or "").strip()[:120]
+    currency = (body.get("currency") or "INR")[:5]
+    interests = (body.get("interests") or "a balanced mix of sightseeing, food and culture")[:200]
+    child_ages = (body.get("child_ages") or "").strip()[:60]
 
-    adults = to_int(body.get("adults"), 2, 1, 20)
-    children = to_int(body.get("children"), 0, 0, 20)
-    infants = to_int(body.get("infants"), 0, 0, 10)
+    adults = clamp_int(body.get("adults"), 1, 20, 2)
+    children = clamp_int(body.get("children"), 0, 20, 0)
+    infants = clamp_int(body.get("infants"), 0, 10, 0)
+    days = clamp_int(body.get("days"), 1, 14, 3)
 
-    start_date = clean(body.get("start_date"), 10)
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", start_date):
-        start_date = ""
+    modes = [m for m in (body.get("modes") or []) if m in ("Plane", "Train", "Road")]
+    modes_text = ", ".join(modes) if modes else "Plane, Train and Road (car/bus/taxi)"
 
     try:
         budget = float(body.get("budget"))
-        days = int(body.get("days") or 3)
     except (TypeError, ValueError):
-        return jsonify({"error": "Please enter a valid budget and number of days."}), 400
+        return jsonify({"error": "Please enter a valid budget."}), 400
 
-    days = max(1, min(days, 14))
     if not destination or budget <= 0:
         return jsonify({"error": "Destination and a budget above 0 are required."}), 400
 
-    # Exact starting coordinates (from the browser's location button), if any
-    origin_prompt = origin or "not given"
-    try:
-        olat, olng = float(body.get("origin_lat")), float(body.get("origin_lng"))
-        if origin and -90 <= olat <= 90 and -180 <= olng <= 180:
-            origin_prompt += f" (coordinates {olat:.4f}, {olng:.4f})"
-    except (TypeError, ValueError):
-        pass
-
-    parts = [f"{adults} adult{'s' if adults != 1 else ''}"]
-    if children:
-        parts.append(f"{children} child{'ren' if children != 1 else ''} (ages 2-12)")
-    if infants:
-        parts.append(f"{infants} infant{'s' if infants != 1 else ''} (under 2)")
-    group = ", ".join(parts)
-
-    dates = f"leaving on {start_date}, so suggest what suits that season" if start_date else "flexible"
-
     prompt = (
-        PROMPT.replace("__ORIGIN__", origin_prompt)
+        PROMPT.replace("__ORIGIN__", origin or "not provided")
         .replace("__DESTINATION__", destination)
-        .replace("__GROUP__", group)
+        .replace("__TRAVELERS__", describe_travelers(adults, children, infants, child_ages))
         .replace("__BUDGET__", f"{budget:g}")
         .replace("__CURRENCY__", currency)
         .replace("__DAYS__", str(days))
-        .replace("__DATES__", dates)
-        .replace("__MODE__", MODES[mode])
+        .replace("__MODES__", modes_text)
         .replace("__INTERESTS__", interests)
     )
 
     try:
         text = call_gemini(prompt)
         trip = extract_json(text)
-        if not isinstance(trip.get("getting_there"), dict) or not origin:
-            trip["getting_there"] = None
         trip.update(
             {
                 "destination": destination,
-                "origin": origin,
                 "budget": f"{budget:g}",
                 "days": days,
-                "mode": mode,
-                "start_date": start_date,
-                "travellers": {"adults": adults, "children": children, "infants": infants},
+                "adults": adults,
+                "children": children,
+                "infants": infants,
+                "origin_name": origin,
             }
         )
         return jsonify(trip)
     except Exception as e:
         return jsonify({"error": f"Could not generate trip: {e}"}), 500
-
-
-# ---------- Saved trips (private per browser) ----------
-@app.route("/api/trips", methods=["GET"])
-def list_trips():
-    with get_db() as db:
-        rows = db.execute(
-            "SELECT id, destination, budget, days, created_at, data FROM trips "
-            "WHERE client_id = ? ORDER BY id DESC",
-            (client_id(),),
-        ).fetchall()
-    out = []
-    for r in rows:
-        d = json.loads(r["data"])
-        out.append(
-            {
-                "id": r["id"],
-                "destination": r["destination"],
-                "budget": r["budget"],
-                "days": r["days"],
-                "title": d.get("title", ""),
-                "currency": d.get("currency", ""),
-                "image": d.get("image", ""),
-                "origin": d.get("origin", ""),
-                "travellers": d.get("travellers"),
-                "created_at": r["created_at"],
-            }
-        )
-    return jsonify(out)
-
-
-@app.route("/api/trips", methods=["POST"])
-def save_trip():
-    trip = request.get_json(force=True)
-    trip.pop("id", None)
-    with get_db() as db:
-        cur = db.execute(
-            "INSERT INTO trips (destination, budget, days, data, client_id) VALUES (?, ?, ?, ?, ?)",
-            (
-                trip.get("destination", "Unknown"),
-                str(trip.get("budget", "")),
-                int(trip.get("days", 0)),
-                json.dumps(trip),
-                client_id(),
-            ),
-        )
-    return jsonify({"id": cur.lastrowid})
-
-
-@app.route("/api/trips/<int:trip_id>", methods=["GET"])
-def get_trip(trip_id):
-    with get_db() as db:
-        row = db.execute(
-            "SELECT data FROM trips WHERE id = ? AND client_id = ?", (trip_id, client_id())
-        ).fetchone()
-    if not row:
-        return jsonify({"error": "Trip not found"}), 404
-    data = json.loads(row["data"])
-    data["id"] = trip_id
-    return jsonify(data)
-
-
-@app.route("/api/trips/<int:trip_id>", methods=["PUT"])
-def update_trip(trip_id):
-    trip = request.get_json(force=True)
-    trip.pop("id", None)
-    with get_db() as db:
-        cur = db.execute(
-            "UPDATE trips SET destination = ?, budget = ?, days = ?, data = ? "
-            "WHERE id = ? AND client_id = ?",
-            (
-                trip.get("destination", "Unknown"),
-                str(trip.get("budget", "")),
-                int(trip.get("days", 0)),
-                json.dumps(trip),
-                trip_id,
-                client_id(),
-            ),
-        )
-    if cur.rowcount == 0:
-        return jsonify({"error": "Trip not found"}), 404
-    return jsonify({"ok": True})
-
-
-@app.route("/api/trips/<int:trip_id>", methods=["DELETE"])
-def delete_trip(trip_id):
-    with get_db() as db:
-        db.execute("DELETE FROM trips WHERE id = ? AND client_id = ?", (trip_id, client_id()))
-    return jsonify({"ok": True})
 
 
 if __name__ == "__main__":
