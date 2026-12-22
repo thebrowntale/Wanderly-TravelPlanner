@@ -15,7 +15,8 @@ from werkzeug.exceptions import HTTPException
 
 load_dotenv()
 
-app = Flask(__name__)
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+app = Flask(__name__, template_folder=os.path.join(BASE_DIR, "templates"), static_folder=os.path.join(BASE_DIR, "static"))
 API_KEY = os.environ.get("GEMINI_API_KEY")  # free key from aistudio.google.com/apikey
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")
 
