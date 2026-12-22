@@ -5,9 +5,16 @@ const num = (v) => parseFloat(String(v ?? "").replace(/[^0-9.]/g, "")) || 0;
 const fmt = (n) => Math.round(n).toLocaleString();
 
 async function api(url, opts = {}) {
-  const res = await fetch(url, { ...opts, headers: { "Content-Type": "application/json", ...(opts.headers || {}) } });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || "Request failed");
+  let res;
+  try {
+    res = await fetch(url, { ...opts, headers: { "Content-Type": "application/json", ...(opts.headers || {}) } });
+  } catch (e) {
+    throw new Error("The connection dropped while your trip was being planned. Check your internet and try again.");
+  }
+  const text = await res.text();
+  let data = {};
+  try { data = JSON.parse(text); } catch (e) { /* not JSON */ }
+  if (!res.ok || data.error) throw new Error(data.error || (res.status === 504 ? "The AI took too long. Please try again." : "Request failed"));
   return data;
 }
 
@@ -38,7 +45,7 @@ const POPULAR = [
   { e: "🏯", n: "Tokyo, Japan", b: 4000, c: "USD" },
   { e: "🏙️", n: "Dubai, UAE", b: 3500, c: "USD" },
 ];
-const MSGS = ["Checking the timetables…", "Finding hidden gems…", "Tasting the local food…", "Folding the map…", "Packing your itinerary…"];
+const MSGS = ["Checking the timetables…", "Still working, big plans take a moment…", "Finding hidden gems…", "Tasting the local food…", "Folding the map…", "Packing your itinerary…"];
 const LABELS = { travel: "Getting there", stay: "Stay", food: "Food", activities: "Activities", local_transport: "Getting around", misc: "Odds & ends" };
 
 /* ---------- form ---------- */
