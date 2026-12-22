@@ -8,7 +8,10 @@ import urllib.request
 from collections import defaultdict, deque
 
 from dotenv import load_dotenv
+import traceback
+
 from flask import Flask, jsonify, render_template, request
+from werkzeug.exceptions import HTTPException
 
 load_dotenv()
 
@@ -66,7 +69,12 @@ def init_db():
             db.execute("ALTER TABLE trips ADD COLUMN client_id TEXT DEFAULT 'anon'")
 
 
-init_db()
+try:
+    init_db()
+except sqlite3.OperationalError:
+    # Read-only host (e.g. Vercel): keep the app alive and store trips in the temp folder
+    DB_PATH = "/tmp/trips.db"
+    init_db()
 
 
 # ---------- AI generation ----------
@@ -195,6 +203,30 @@ def call_gemini(prompt):
     if rate_hit:
         raise RuntimeError("Free AI limit reached for now. Wait a minute (or until tomorrow) and try again.")
     raise RuntimeError("Could not reach the AI service. Please try again.")
+
+
+@app.errorhandler(Exception)
+def on_error(e):
+    """Show the real problem in the app (and in the host's logs) instead of a blank 500 page."""
+    if isinstance(e, HTTPException):
+        return e
+    traceback.print_exc()
+    if request.path.startswith("/api/"):
+        return jsonify({"error": f"Server error: {type(e).__name__}: {str(e)[:200]}"}), 500
+    return f"Server error: {type(e).__name__}: {str(e)[:300]}", 500
+
+
+@app.route("/api/health")
+def health():
+    """Open /api/health in your browser to check the setup (never shows the key itself)."""
+    info = {"gemini_key_set": bool(API_KEY), "model": MODEL, "fallbacks": FALLBACK_MODELS, "db_path": DB_PATH}
+    try:
+        with get_db() as db:
+            db.execute("SELECT COUNT(*) FROM trips").fetchone()
+        info["db"] = "ok"
+    except Exception as e:
+        info["db"] = f"{type(e).__name__}: {e}"
+    return jsonify(info)
 
 
 @app.route("/")
