@@ -43,7 +43,6 @@ const LABELS = { travel: "Getting there", stay: "Stay", food: "Food", activities
 
 /* ---------- form ---------- */
 function initForm() {
-  $("#popular").innerHTML = POPULAR.map((p, i) => `<button type="button" class="chip" onclick="pickPopular(${i})">${p.e} ${esc(p.n)}</button>`).join("");
   $("#modes").innerHTML = MODES.map(([v, l]) => `<button type="button" class="chip" data-mode="${v}" onclick="this.classList.toggle('active')">${l}</button>`).join("");
   $("#styles").innerHTML = STYLES.map((s) => `<button type="button" class="chip" onclick="this.classList.toggle('active')">${s}</button>`).join("");
   $("#budgetRange").addEventListener("input", (e) => { $("#budget").value = e.target.value; showBudget(); });
