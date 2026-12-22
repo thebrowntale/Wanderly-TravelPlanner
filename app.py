@@ -1,39 +1,21 @@
 import json
 import os
+import threading
 import time
 import urllib.error
 import urllib.request
 from collections import defaultdict, deque
 
 from dotenv import load_dotenv
-from flask import Flask, abort, jsonify, render_template, request, send_from_directory
-from jinja2 import ChoiceLoader, FileSystemLoader
+from flask import Flask, Response, jsonify, render_template, request, stream_with_context
 
 load_dotenv()
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-
 # Vercel serves everything in /public from its CDN, so the static files live in public/static.
-# The paths below are resolved from this file's own folder, and fall back to a flat layout
-# (all files in one folder, which is what drag-uploading to GitHub can produce), so the page
-# and its files are always found.
-app = Flask(__name__, static_folder=None)
-app.jinja_loader = ChoiceLoader([FileSystemLoader(os.path.join(BASE_DIR, "templates")), FileSystemLoader(BASE_DIR)])
-STATIC_EXT = {".js", ".css", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".ico", ".woff2"}
-
-
-@app.route("/static/<path:filename>")
-def static(filename):
-    for folder in (os.path.join(BASE_DIR, "public", "static"), os.path.join(BASE_DIR, "static")):
-        if os.path.isfile(os.path.join(folder, filename)):
-            return send_from_directory(folder, filename)
-    flat = os.path.basename(filename)  # flat layout: img/map-e.png is stored as map-e.png
-    if os.path.splitext(flat)[1].lower() in STATIC_EXT and os.path.isfile(os.path.join(BASE_DIR, flat)):
-        return send_from_directory(BASE_DIR, flat)
-    abort(404)
+app = Flask(__name__, static_folder="public/static", static_url_path="/static")
 
 API_KEY = os.environ.get("GEMINI_API_KEY")  # free key from aistudio.google.com/apikey
-MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")
+MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
 RATE_LIMIT = int(os.environ.get("RATE_LIMIT_PER_HOUR", "10"))
 _hits = defaultdict(deque)
 
@@ -105,9 +87,9 @@ Rules:
 - If the origin is "not provided", return "getting_there": [] and "origin": null, and set budget_breakdown.travel to 0. Otherwise include one entry for each way of travelling to compare (set "available": false with a short reason in "tips" if it is not practical), exactly one entry with "recommended": true, realistic durations and prices for THIS origin and destination, and total_cost = the cost for ALL travellers, round trip.
 - Price fares realistically for the group: children usually pay reduced fares and infants under 2 are often free or very cheap. Mention this in tips where relevant.
 - If there are children or infants, keep the pace relaxed, include kid-friendly activities and mention child ticket prices. Set "kid_friendly" accurately for each place.
-- Include 6-10 places and 5-8 restaurants. Use real, well-known, currently existing places.
+- Include 6-8 places and 4-6 restaurants. Use real, well-known, currently existing places.
 - lat and lng must be accurate decimal coordinates for each real place, restaurant, the origin and the destination.
-- The itinerary must have exactly __DAYS__ days with 3-5 activities each, ordered by time. Costs are for the whole group.
+- The itinerary must have exactly __DAYS__ days with 3-4 activities each, ordered by time. Costs are for the whole group.
 - Use the local style of the destination for names and costs."""
 
 
@@ -127,7 +109,7 @@ class GeminiError(Exception):
 # If the main model is busy (503), the app quietly tries these next. Override with GEMINI_FALLBACK_MODELS.
 FALLBACK_MODELS = [
     m.strip()
-    for m in os.environ.get("GEMINI_FALLBACK_MODELS", "gemini-3.5-flash-lite,gemini-2.5-flash,gemini-2.5-flash-lite").split(",")
+    for m in os.environ.get("GEMINI_FALLBACK_MODELS", "gemini-3.5-flash,gemini-2.5-flash-lite,gemini-2.5-flash").split(",")
     if m.strip()
 ]
 
@@ -145,7 +127,7 @@ def _gemini_once(model, prompt):
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=90) as r:
+        with urllib.request.urlopen(req, timeout=80) as r:
             data = json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         raise GeminiError(e.code, e.read().decode("utf-8", errors="ignore"))
@@ -164,7 +146,7 @@ def call_gemini(prompt):
     started, last = time.time(), None
     for model in [MODEL] + [m for m in FALLBACK_MODELS if m != MODEL]:
         for attempt in range(2):
-            if time.time() - started > 150:
+            if time.time() - started > 120:
                 break
             try:
                 return _gemini_once(model, prompt)
@@ -236,23 +218,42 @@ def generate():
         .replace("__INTERESTS__", interests)
     )
 
-    try:
-        text = call_gemini(prompt)
-        trip = extract_json(text)
-        trip.update(
-            {
-                "destination": destination,
-                "budget": f"{budget:g}",
-                "days": days,
-                "adults": adults,
-                "children": children,
-                "infants": infants,
-                "origin_name": origin,
-            }
-        )
-        return jsonify(trip)
-    except Exception as e:
-        return jsonify({"error": f"Could not generate trip: {e}"}), 500
+    result = {}
+
+    def work():
+        try:
+            trip = extract_json(call_gemini(prompt))
+            trip.update(
+                {
+                    "destination": destination,
+                    "budget": f"{budget:g}",
+                    "days": days,
+                    "adults": adults,
+                    "children": children,
+                    "infants": infants,
+                    "origin_name": origin,
+                }
+            )
+            result["data"] = trip
+        except Exception as e:
+            result["data"] = {"error": f"Could not generate trip: {e}"}
+
+    worker = threading.Thread(target=work, daemon=True)
+    worker.start()
+
+    def stream():
+        # Send a space every few seconds so networks and proxies don't drop the connection
+        # while the AI is thinking. Leading whitespace is ignored when the browser reads the JSON.
+        while worker.is_alive():
+            yield " "
+            worker.join(timeout=4)
+        yield json.dumps(result.get("data") or {"error": "Something went wrong. Please try again."})
+
+    return Response(
+        stream_with_context(stream()),
+        mimetype="application/json",
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
+    )
 
 
 if __name__ == "__main__":
