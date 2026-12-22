@@ -10,13 +10,30 @@ from collections import defaultdict, deque
 from dotenv import load_dotenv
 import traceback
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, abort, jsonify, render_template, request, send_from_directory
+from jinja2 import ChoiceLoader, FileSystemLoader
 from werkzeug.exceptions import HTTPException
 
 load_dotenv()
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-app = Flask(__name__, template_folder=os.path.join(BASE_DIR, "templates"), static_folder=os.path.join(BASE_DIR, "static"))
+app = Flask(__name__, static_folder=None)
+
+# Works with the normal layout (templates/ and static/ folders) AND with a flat repo where
+# every file sits in one folder, which is what happens when files are drag-uploaded to GitHub.
+app.jinja_loader = ChoiceLoader([FileSystemLoader(os.path.join(BASE_DIR, "templates")), FileSystemLoader(BASE_DIR)])
+STATIC_EXT = {".js", ".css", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".ico", ".woff2"}
+
+
+@app.route("/static/<path:filename>")
+def static(filename):
+    folder = os.path.join(BASE_DIR, "static")
+    if os.path.isfile(os.path.join(folder, filename)):
+        return send_from_directory(folder, filename)
+    flat = os.path.basename(filename)  # flat repo: img/world.svg is stored as world.svg
+    if os.path.splitext(flat)[1].lower() in STATIC_EXT and os.path.isfile(os.path.join(BASE_DIR, flat)):
+        return send_from_directory(BASE_DIR, flat)
+    abort(404)
 API_KEY = os.environ.get("GEMINI_API_KEY")  # free key from aistudio.google.com/apikey
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")
 
