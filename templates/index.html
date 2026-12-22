@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wanderly · Travel Planner</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:wght@500;700;800&family=Caveat:wght@500;700&family=Lora:wght@400;500;600&family=Special+Elite&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+<!-- faint world-map pieces in the background -->
+<div class="bg-decor" aria-hidden="true">
+  <img class="ne" src="{{ url_for('static', filename='img/map-ne.png') }}" alt="">
+  <img class="e" src="{{ url_for('static', filename='img/map-e.png') }}" alt="">
+  <img class="w" src="{{ url_for('static', filename='img/map-w.png') }}" alt="">
+</div>
+
+<nav class="nav"><button class="stamp-btn" onclick="toggleDrawer(true)">🧳 My Trips</button></nav>
+
+<header class="hero">
+  <img class="paper-tl" src="{{ url_for('static', filename='img/paper-tl.png') }}" alt="">
+
+  <!-- dashed flight paths with little planes -->
+  <svg class="route" viewBox="0 0 1200 560" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <path id="p1" d="M330 150 C 420 150 470 90 440 60 C 410 35 375 85 420 105 C 470 125 540 40 700 30" fill="none" stroke="#6b5444" stroke-width="1.8" stroke-dasharray="5 6"/>
+    <path id="p2" d="M900 520 C 810 520 760 470 790 440 C 825 410 860 470 810 480 C 740 495 700 420 560 410" fill="none" stroke="#6b5444" stroke-width="1.8" stroke-dasharray="5 6" opacity="0"/>
+    <path id="p3" d="M20 470 C 120 470 170 400 135 372 C 100 350 70 405 118 425 C 175 448 240 340 330 300" fill="none" stroke="#6b5444" stroke-width="1.8" stroke-dasharray="5 6"/>
+    <path id="p4" d="M1180 250 C 1100 250 1060 190 1090 165 C 1120 145 1150 190 1110 205 C 1050 225 1000 150 930 120" fill="none" stroke="#6b5444" stroke-width="1.8" stroke-dasharray="5 6"/>
+    <g><path fill="#a4816b" transform="rotate(90) scale(2.3) translate(-12 -12)" d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/>
+      <animateMotion dur="16s" repeatCount="indefinite" rotate="auto"><mpath href="#p1"/></animateMotion></g>
+    <g><path fill="#a4816b" transform="rotate(90) scale(2.3) translate(-12 -12)" d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/>
+      <animateMotion dur="18s" repeatCount="indefinite" rotate="auto"><mpath href="#p3"/></animateMotion></g>
+    <g><path fill="#a4816b" transform="rotate(90) scale(2.3) translate(-12 -12)" d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/>
+      <animateMotion dur="20s" repeatCount="indefinite" rotate="auto"><mpath href="#p4"/></animateMotion></g>
+  </svg>
+
+  <svg class="waves w1" viewBox="0 0 72 18" aria-hidden="true"><path d="M0 5 q6 -6 12 0 t12 0 t12 0 t12 0 t12 0 t12 0"/><path d="M0 14 q6 -6 12 0 t12 0 t12 0 t12 0 t12 0 t12 0"/></svg>
+  <svg class="waves w2" viewBox="0 0 72 18" aria-hidden="true"><path d="M0 5 q6 -6 12 0 t12 0 t12 0 t12 0 t12 0 t12 0"/><path d="M0 14 q6 -6 12 0 t12 0 t12 0 t12 0 t12 0 t12 0"/></svg>
+
+  <div class="title-box"><h1>Wanderly</h1></div>
+  <p class="tagline hand">where are we off to this time?</p>
+</header>
+
+<section class="journal">
+  <div class="ticket">
+    <span class="tape"></span>
+
+    <div class="grid-2">
+      <div class="field">
+        <label>Starting from <small>(your city)</small></label>
+        <div class="inline">
+          <input class="line-input" id="origin" placeholder="e.g. Surat, Gujarat" autocomplete="off">
+          <button type="button" class="mini" onclick="useMyLocation()">📍 use my location</button>
+        </div>
+        <small class="hint" id="locNote"></small>
+      </div>
+      <div class="field">
+        <label>Going to</label>
+        <input class="line-input" id="destination" placeholder="Goa, Paris, Bali…" autocomplete="off">
+      </div>
+    </div>
+    <div class="chips" id="popular"></div>
+
+    <div class="field">
+      <label>Who's coming?</label>
+      <div class="crew">
+        <div class="crew-box"><span class="type">Adults</span>
+          <div class="stepper"><button type="button" onclick="step('adults',-1)">−</button><b id="adultsVal">2</b><button type="button" onclick="step('adults',1)">+</button></div></div>
+        <div class="crew-box"><span class="type">Children <small>2–12</small></span>
+          <div class="stepper"><button type="button" onclick="step('children',-1)">−</button><b id="childrenVal">0</b><button type="button" onclick="step('children',1)">+</button></div></div>
+        <div class="crew-box"><span class="type">Infants <small>under 2</small></span>
+          <div class="stepper"><button type="button" onclick="step('infants',-1)">−</button><b id="infantsVal">0</b><button type="button" onclick="step('infants',1)">+</button></div></div>
+        <div class="crew-box"><span class="type">Days</span>
+          <div class="stepper"><button type="button" onclick="step('days',-1)">−</button><b id="daysVal">3</b><button type="button" onclick="step('days',1)">+</button></div></div>
+      </div>
+      <div id="agesRow" class="ages"><input class="line-input" id="childAges" placeholder="Children's ages, e.g. 4, 9 (optional)"></div>
+    </div>
+
+    <div class="field">
+      <label>Total budget for everyone <small>(travel included)</small>: <b id="budgetShow"></b></label>
+      <input type="range" id="budgetRange" min="2000" max="500000" step="1000" value="40000">
+      <div class="inline">
+        <input class="line-input" type="number" id="budget" min="1" value="40000">
+        <select class="line-input cur" id="currency"><option>INR</option><option>USD</option><option>EUR</option><option>GBP</option><option>AED</option></select>
+      </div>
+    </div>
+
+    <div class="field">
+      <label>How would you like to get there? <small>(pick any, or leave blank to compare all)</small></label>
+      <div class="chips" id="modes"></div>
+    </div>
+
+    <div class="field">
+      <label>Trip vibe</label>
+      <div class="chips" id="styles"></div>
+    </div>
+
+    <div class="actions">
+      <button class="btn-main" id="genBtn" onclick="generate()">✈ Plan my trip</button>
+      <button class="btn-ghost" onclick="surprise()">🎲 Surprise me</button>
+    </div>
+    <p class="error" id="formError"></p>
+  </div>
+</section>
+
+<main class="container"><div id="result"></div></main>
+
+<footer class="foot"><img src="{{ url_for('static', filename='img/paper-bottom.png') }}" alt=""></footer>
+
+<div class="scrim" id="scrim" onclick="toggleDrawer(false)"></div>
+<aside class="drawer" id="drawer">
+  <div class="drawer-head"><h3>My Trips</h3><button class="x" onclick="toggleDrawer(false)">✕</button></div>
+  <div id="saved"></div>
+</aside>
+
+<div class="loader" id="loader">
+  <div class="loader-plane">✈</div>
+  <div class="loader-path"></div>
+  <h3 class="hand" id="loaderMsg">Planning…</h3>
+  <p class="type">this usually takes 20–40 seconds</p>
+</div>
+<div class="toast" id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
