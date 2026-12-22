@@ -13,8 +13,7 @@ from flask import Flask, Response, jsonify, render_template, request, stream_wit
 
 load_dotenv()
 
-# Vercel serves everything in /public from its CDN, so the static files live in public/static.
-app = Flask(__name__, static_folder="public/static", static_url_path="/static")
+app = Flask(__name__)
 
 API_KEY = os.environ.get("GEMINI_API_KEY")  # free key from aistudio.google.com/apikey
 MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
@@ -268,7 +267,6 @@ def health():
             "model": MODEL,
             "fallbacks": FALLBACK_MODELS,
             "template_found": os.path.exists(os.path.join(app.root_path, "templates", "index.html")),
-            "static_found": os.path.exists(os.path.join(app.root_path, "public", "static", "app.js")),
         }
     )
 
