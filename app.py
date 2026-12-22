@@ -1,3 +1,4 @@
+import html
 import json
 import os
 import threading
@@ -7,6 +8,7 @@ import urllib.request
 from collections import defaultdict, deque
 
 from dotenv import load_dotenv
+from werkzeug.exceptions import HTTPException
 from flask import Flask, Response, jsonify, render_template, request, stream_with_context
 
 load_dotenv()
@@ -254,6 +256,32 @@ def generate():
         mimetype="application/json",
         headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
     )
+
+
+@app.route("/api/health")
+def health():
+    """Open /api/health on your live site to check that everything is set up."""
+    return jsonify(
+        {
+            "ok": True,
+            "api_key_set": bool(API_KEY),
+            "model": MODEL,
+            "fallbacks": FALLBACK_MODELS,
+            "template_found": os.path.exists(os.path.join(app.root_path, "templates", "index.html")),
+            "static_found": os.path.exists(os.path.join(app.root_path, "public", "static", "app.js")),
+        }
+    )
+
+
+@app.errorhandler(Exception)
+def on_error(e):
+    if isinstance(e, HTTPException):
+        return e
+    app.logger.exception("Unhandled error")
+    msg = f"Server error ({type(e).__name__}): {str(e)[:200]}"
+    if request.path.startswith("/api/"):
+        return jsonify({"error": msg}), 500
+    return f"<h2>Something went wrong</h2><p>{html.escape(msg)}</p>", 500
 
 
 if __name__ == "__main__":
