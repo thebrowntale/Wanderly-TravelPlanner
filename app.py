@@ -126,8 +126,9 @@ def _thinking_config(model):
     return None
 
 
-def _gemini_once(model, prompt, use_thinking=True):
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+def _gemini_once(model, prompt, use_thinking=True, deadline=None):
+    """Ask one model. The answer is streamed, so a long answer no longer trips a timeout while words are arriving."""
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
     config = {"responseMimeType": "application/json"}
     thinking = _thinking_config(model) if use_thinking else None
     if thinking:
@@ -139,44 +140,68 @@ def _gemini_once(model, prompt, use_thinking=True):
         headers={"Content-Type": "application/json", "x-goog-api-key": API_KEY},
         method="POST",
     )
+    parts, finish = [], None
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            data = json.loads(r.read().decode("utf-8"))
+        with urllib.request.urlopen(req, timeout=30) as r:
+            for raw in r:
+                if deadline and time.time() > deadline:
+                    raise GeminiError(504, "took too long to finish the answer")
+                line = raw.decode("utf-8", errors="ignore").strip()
+                if not line.startswith("data:"):
+                    continue
+                chunk = json.loads(line[5:].strip())
+                if "error" in chunk:
+                    err = chunk["error"]
+                    raise GeminiError(err.get("code", 500), str(err.get("message", err))[:200])
+                cand = (chunk.get("candidates") or [{}])[0]
+                for p in cand.get("content", {}).get("parts", []):
+                    parts.append(p.get("text", ""))
+                finish = cand.get("finishReason") or finish
     except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8", errors="ignore")
         if e.code == 400 and thinking and "think" in body.lower():
-            return _gemini_once(model, prompt, use_thinking=False)  # this model dislikes the setting
+            return _gemini_once(model, prompt, use_thinking=False, deadline=deadline)  # model dislikes the setting
         raise GeminiError(e.code, body)
-    except (urllib.error.URLError, TimeoutError) as e:
-        raise GeminiError(503, str(e))
-    cand = data["candidates"][0]
-    if cand.get("finishReason") == "MAX_TOKENS":
+    except GeminiError:
+        raise
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise GeminiError(504, f"no reply in time ({e})")
+    if finish == "MAX_TOKENS":
         raise ValueError("The plan was too long. Try fewer days.")
-    return "".join(p.get("text", "") for p in cand["content"]["parts"])
+    return "".join(parts)
+
+
+def _short(e):
+    msg = e.msg.replace("\n", " ")
+    return f"{e.code} {' '.join(msg.split())[:90]}"
 
 
 def call_gemini(prompt):
-    """Call Gemini with plain urllib. Retries once, then falls back to other models if Google is busy."""
+    """Call Gemini. Retries once, then falls back to other models if Google is busy or slow."""
     if not API_KEY:
         raise RuntimeError("GEMINI_API_KEY is missing. Add it to your environment variables and redeploy.")
-    started, last = time.time(), None
+    started = time.time()
+    deadline = started + 105
+    tried, last = [], None
     for model in [MODEL] + [m for m in FALLBACK_MODELS if m != MODEL]:
         for attempt in range(2):
-            if time.time() - started > 100:
+            if deadline - time.time() < 25:
                 break
             try:
-                return _gemini_once(model, prompt)
+                return _gemini_once(model, prompt, deadline=deadline)
             except GeminiError as e:
                 last = e
-                if e.code in (500, 502, 503, 504) and attempt == 0:
+                tried.append(f"{model}: {_short(e)}")
+                if e.code in (500, 502, 503) and attempt == 0 and deadline - time.time() > 45:
                     time.sleep(2)  # one quick retry on the same model
                     continue
-                break  # 404 (unknown model), 429 (limit) or still busy: try the next model
+                break  # 404 (unknown model), 429 (limit), slow or still busy: try the next model
+    detail = " | ".join(tried[-3:])
     if last and last.code == 429:
         raise RuntimeError("Free AI limit reached for now. Wait a minute (or until tomorrow) and try again.")
     if last and last.code in (500, 502, 503, 504):
-        raise RuntimeError("Google's AI is very busy right now. Please try again in a minute.")
-    raise RuntimeError(f"Gemini error {last.code}: {last.msg[:200]}" if last else "The AI did not respond. Please try again.")
+        raise RuntimeError(f"Google's AI is busy or too slow right now. Please try again in a minute. [{detail}]")
+    raise RuntimeError(f"Gemini error: {detail}" if last else "The AI did not respond. Please try again.")
 
 
 def describe_travelers(adults, children, infants, child_ages):
@@ -274,9 +299,25 @@ def generate():
 
 @app.route("/api/health")
 def health():
-    """Open /api/health on your live site to check that everything is set up."""
+    """Open /api/health on your live site to check that everything is set up. Add ?test=1 to time each AI model."""
+    models_test = None
+    if request.args.get("test") and API_KEY:
+        ip = (request.headers.get("X-Forwarded-For", request.remote_addr) or "").split(",")[0].strip()
+        if rate_limited(ip):
+            models_test = "rate limit reached, try again later"
+        else:
+            models_test = []
+            for m in [MODEL] + [x for x in FALLBACK_MODELS if x != MODEL]:
+                t0 = time.time()
+                try:
+                    _gemini_once(m, 'Return exactly this JSON: {"ok": true}', deadline=time.time() + 25)
+                    models_test.append({"model": m, "ok": True, "seconds": round(time.time() - t0, 1)})
+                except Exception as e:
+                    err = _short(e) if isinstance(e, GeminiError) else str(e)[:120]
+                    models_test.append({"model": m, "ok": False, "seconds": round(time.time() - t0, 1), "error": err})
     return jsonify(
         {
+            "model_test": models_test,
             "ok": True,
             "api_key_set": bool(API_KEY),
             "model": MODEL,
