@@ -92,6 +92,7 @@ Rules:
 - Include 6-8 places and 4-6 restaurants. Use real, well-known, currently existing places.
 - lat and lng must be accurate decimal coordinates for each real place, restaurant, the origin and the destination.
 - The itinerary must have exactly __DAYS__ days with 3-4 activities each, ordered by time. Costs are for the whole group.
+- Keep it concise: every description, tip and note is ONE short sentence (under 20 words).
 - Use the local style of the destination for names and costs."""
 
 
@@ -116,12 +117,22 @@ FALLBACK_MODELS = [
 ]
 
 
-def _gemini_once(model, prompt):
+def _thinking_config(model):
+    # "Thinking" makes answers slower. This asks each model family for the least of it.
+    if model.startswith("gemini-3"):
+        return {"thinkingLevel": "minimal"}
+    if model.startswith("gemini-2.5"):
+        return {"thinkingBudget": 0}
+    return None
+
+
+def _gemini_once(model, prompt, use_thinking=True):
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"responseMimeType": "application/json"},
-    }
+    config = {"responseMimeType": "application/json"}
+    thinking = _thinking_config(model) if use_thinking else None
+    if thinking:
+        config["thinkingConfig"] = thinking
+    payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": config}
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
@@ -129,10 +140,13 @@ def _gemini_once(model, prompt):
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=80) as r:
+        with urllib.request.urlopen(req, timeout=60) as r:
             data = json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
-        raise GeminiError(e.code, e.read().decode("utf-8", errors="ignore"))
+        body = e.read().decode("utf-8", errors="ignore")
+        if e.code == 400 and thinking and "think" in body.lower():
+            return _gemini_once(model, prompt, use_thinking=False)  # this model dislikes the setting
+        raise GeminiError(e.code, body)
     except (urllib.error.URLError, TimeoutError) as e:
         raise GeminiError(503, str(e))
     cand = data["candidates"][0]
@@ -148,7 +162,7 @@ def call_gemini(prompt):
     started, last = time.time(), None
     for model in [MODEL] + [m for m in FALLBACK_MODELS if m != MODEL]:
         for attempt in range(2):
-            if time.time() - started > 120:
+            if time.time() - started > 100:
                 break
             try:
                 return _gemini_once(model, prompt)
