@@ -2,6 +2,7 @@ import html
 import json
 import os
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import time
 import urllib.error
 import urllib.request
@@ -43,7 +44,7 @@ def clamp_int(value, low, high, default):
 
 
 # ---------- AI generation ----------
-PROMPT = """You are a warm, expert travel planner. Create a complete, realistic trip plan.
+HEAD = """You are a warm, expert travel planner. Create PART of a realistic trip plan.
 
 Travelling from: __ORIGIN__
 Destination: __DESTINATION__
@@ -54,7 +55,15 @@ Ways of travelling to compare: __MODES__
 Travel style / interests: __INTERESTS__
 
 Respond with ONLY valid JSON (no markdown fences, no extra text) in exactly this shape:
-{
+"""
+
+COMMON = """
+- Price fares and tickets realistically for the group: children usually pay reduced fares and infants under 2 are often free or very cheap.
+- If there are children or infants, keep the pace relaxed and mention child ticket prices where relevant.
+- Use real, well-known, currently existing places. Keep it concise: every description, tip and note is ONE short sentence (under 20 words).
+- Use the local style of the destination for names and costs."""
+
+PART_A = """{
   "title": "catchy short trip title",
   "summary": "2-3 warm sentences about the trip, mentioning who is travelling",
   "estimated_total": 0,
@@ -66,12 +75,30 @@ Respond with ONLY valid JSON (no markdown fences, no extra text) in exactly this
     {"mode": "Plane", "available": true, "recommended": false, "route": "e.g. City A -> City B, any change of transport", "duration": "e.g. 3h 30m", "cost_per_person": 0, "total_cost": 0, "tips": "short practical tip"}
   ],
   "budget_breakdown": {"travel": 0, "stay": 0, "food": 0, "activities": 0, "local_transport": 0, "misc": 0},
+  "tips": ["tip 1", "tip 2"]
+}
+
+Rules:
+- estimated_total and all budget numbers are plain numbers (no symbols) in __CURRENCY__. budget_breakdown values must add up to estimated_total, and estimated_total must not exceed the budget.
+- If the origin is "not provided", return "getting_there": [] and "origin": null, and set budget_breakdown.travel to 0. Otherwise include one entry for each way of travelling to compare (set "available": false with a short reason in "tips" if it is not practical), exactly one entry with "recommended": true, realistic durations and prices for THIS origin and destination, and total_cost = the cost for ALL travellers, round trip.
+- Give 4-6 useful travel tips.
+- lat and lng must be accurate decimal coordinates for the origin and the destination."""
+
+PART_B = """{
   "places": [
     {"name": "", "description": "", "approx_cost": "", "kid_friendly": true, "lat": 0.0, "lng": 0.0}
   ],
   "restaurants": [
     {"name": "", "cuisine": "", "price_range": "", "must_try": "", "lat": 0.0, "lng": 0.0}
-  ],
+  ]
+}
+
+Rules:
+- Include 6-8 places (the most famous and loved ones) and 4-6 restaurants.
+- Set "kid_friendly" accurately for each place.
+- lat and lng must be accurate decimal coordinates for each real place and restaurant."""
+
+PART_C = """{
   "itinerary": [
     {
       "day": 1,
@@ -80,20 +107,19 @@ Respond with ONLY valid JSON (no markdown fences, no extra text) in exactly this
       "lunch": "",
       "dinner": ""
     }
-  ],
-  "tips": ["tip 1", "tip 2"]
+  ]
 }
 
 Rules:
-- estimated_total and all budget numbers are plain numbers (no symbols) in __CURRENCY__. budget_breakdown values must add up to estimated_total, and estimated_total must not exceed the budget.
-- If the origin is "not provided", return "getting_there": [] and "origin": null, and set budget_breakdown.travel to 0. Otherwise include one entry for each way of travelling to compare (set "available": false with a short reason in "tips" if it is not practical), exactly one entry with "recommended": true, realistic durations and prices for THIS origin and destination, and total_cost = the cost for ALL travellers, round trip.
-- Price fares realistically for the group: children usually pay reduced fares and infants under 2 are often free or very cheap. Mention this in tips where relevant.
-- If there are children or infants, keep the pace relaxed, include kid-friendly activities and mention child ticket prices. Set "kid_friendly" accurately for each place.
-- Include 6-8 places and 4-6 restaurants. Use real, well-known, currently existing places.
-- lat and lng must be accurate decimal coordinates for each real place, restaurant, the origin and the destination.
-- The itinerary must have exactly __DAYS__ days with 3-4 activities each, ordered by time. Costs are for the whole group.
-- Keep it concise: every description, tip and note is ONE short sentence (under 20 words).
-- Use the local style of the destination for names and costs."""
+- The itinerary must have exactly __DAYS__ days with 3-4 activities each, ordered by time, built around the destination's most famous real attractions.
+- Costs are for the whole group, as short text with the currency."""
+
+
+def build_prompt(part, values):
+    text = HEAD + part + COMMON
+    for key, val in values.items():
+        text = text.replace(key, val)
+    return text
 
 
 def extract_json(text):
@@ -112,13 +138,15 @@ class GeminiError(Exception):
 # If the main model is busy (503), the app quietly tries these next. Override with GEMINI_FALLBACK_MODELS.
 FALLBACK_MODELS = [
     m.strip()
-    for m in os.environ.get("GEMINI_FALLBACK_MODELS", "gemini-3.5-flash,gemini-2.5-flash-lite,gemini-2.5-flash").split(",")
+    for m in os.environ.get("GEMINI_FALLBACK_MODELS", "gemini-3.5-flash,gemini-3.6-flash").split(",")
     if m.strip()
 ]
 
 
 def _thinking_config(model):
     # "Thinking" makes answers slower. This asks each model family for the least of it.
+    if model.startswith(("gemini-3.7", "gemini-3.8")):
+        return {"thinkingLevel": "low"}  # these cannot go lower
     if model.startswith("gemini-3"):
         return {"thinkingLevel": "minimal"}
     if model.startswith("gemini-2.5"):
@@ -248,22 +276,30 @@ def generate():
     if not destination or budget <= 0:
         return jsonify({"error": "Destination and a budget above 0 are required."}), 400
 
-    prompt = (
-        PROMPT.replace("__ORIGIN__", origin or "not provided")
-        .replace("__DESTINATION__", destination)
-        .replace("__TRAVELERS__", describe_travelers(adults, children, infants, child_ages))
-        .replace("__BUDGET__", f"{budget:g}")
-        .replace("__CURRENCY__", currency)
-        .replace("__DAYS__", str(days))
-        .replace("__MODES__", modes_text)
-        .replace("__INTERESTS__", interests)
-    )
+    values = {
+        "__ORIGIN__": origin or "not provided",
+        "__DESTINATION__": destination,
+        "__TRAVELERS__": describe_travelers(adults, children, infants, child_ages),
+        "__BUDGET__": f"{budget:g}",
+        "__CURRENCY__": currency,
+        "__DAYS__": str(days),
+        "__MODES__": modes_text,
+        "__INTERESTS__": interests,
+    }
+    prompts = [build_prompt(p, values) for p in (PART_A, PART_B, PART_C)]
 
     result = {}
 
     def work():
         try:
-            trip = extract_json(call_gemini(prompt))
+            def one(p):
+                return extract_json(call_gemini(p))
+
+            with ThreadPoolExecutor(max_workers=3) as pool:  # three smaller requests at once = much faster
+                parts = list(pool.map(one, prompts))
+            trip = {}
+            for p in parts:
+                trip.update(p)
             trip.update(
                 {
                     "destination": destination,
@@ -315,8 +351,25 @@ def health():
                 except Exception as e:
                     err = _short(e) if isinstance(e, GeminiError) else str(e)[:120]
                     models_test.append({"model": m, "ok": False, "seconds": round(time.time() - t0, 1), "error": err})
+    available = None
+    if request.args.get("models") and API_KEY:
+        try:
+            rq = urllib.request.Request(
+                "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200",
+                headers={"x-goog-api-key": API_KEY},
+            )
+            with urllib.request.urlopen(rq, timeout=15) as r:
+                items = json.loads(r.read().decode("utf-8")).get("models", [])
+            available = sorted(
+                m["name"].replace("models/", "")
+                for m in items
+                if "generateContent" in m.get("supportedGenerationMethods", []) and "flash" in m["name"]
+            )
+        except Exception as e:
+            available = f"could not list models: {str(e)[:100]}"
     return jsonify(
         {
+            "available_flash_models": available,
             "model_test": models_test,
             "ok": True,
             "api_key_set": bool(API_KEY),
