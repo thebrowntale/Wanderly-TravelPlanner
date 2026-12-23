@@ -8,8 +8,9 @@ import urllib.request
 from collections import defaultdict, deque
 
 from dotenv import load_dotenv
+from page import HTML
 from werkzeug.exceptions import HTTPException
-from flask import Flask, Response, jsonify, render_template, request, stream_with_context
+from flask import Flask, Response, jsonify, request, stream_with_context
 
 load_dotenv()
 
@@ -176,7 +177,7 @@ def describe_travelers(adults, children, infants, child_ages):
 
 @app.route("/")
 def index():
-    return render_template("index.html")
+    return Response(HTML, mimetype="text/html")
 
 
 @app.route("/api/generate", methods=["POST"])
@@ -266,7 +267,7 @@ def health():
             "api_key_set": bool(API_KEY),
             "model": MODEL,
             "fallbacks": FALLBACK_MODELS,
-            "template_found": os.path.exists(os.path.join(app.root_path, "templates", "index.html")),
+            "page_loaded": len(HTML) > 1000,
         }
     )
 
